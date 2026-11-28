@@ -13,7 +13,6 @@ import uuid
 from datetime import date, datetime
 from pathlib import Path
 
-import pandas as pd
 import streamlit as st
 
 from telegram_notify import (
@@ -98,9 +97,14 @@ def days_label(days_left: int) -> str:
     return f"{days_left} days left"
 
 
+def _is_missing(value: object) -> bool:
+    """True for None and for a float NaN left by older spreadsheet-style records."""
+    return value is None or (isinstance(value, float) and value != value)
+
+
 def display_text(value: object, default: str = "—") -> str:
     """Text for the page. Missing fields on older records stay blank, not 'nan'."""
-    if value is None or (isinstance(value, float) and pd.isna(value)):
+    if _is_missing(value):
         return default
     text = str(value).strip()
     if not text or text.lower() == "nan":
@@ -110,7 +114,7 @@ def display_text(value: object, default: str = "—") -> str:
 
 def display_winners(value: object) -> str:
     """Winner count for the card. Older records without the field show an em dash."""
-    if value is None or value == "" or (isinstance(value, float) and pd.isna(value)):
+    if value is None or value == "" or _is_missing(value):
         return "—"
     try:
         return str(int(value))
@@ -141,20 +145,19 @@ def normalize_handle(raw: str) -> str:
 
 
 def sort_by_deadline(bounties: list[dict]) -> list[dict]:
-    """Nearest deadline first. Pandas does the date sort."""
-    if not bounties:
-        return []
+    """Nearest deadline first. A broken date sinks to the bottom."""
+    def sort_key(bounty: dict) -> tuple[int, date]:
+        try:
+            return (0, parse_deadline(str(bounty.get("deadline") or "")))
+        except (TypeError, ValueError):
+            return (1, date.max)
 
-    frame = pd.DataFrame(bounties)
-    frame["_deadline"] = pd.to_datetime(frame["deadline"], errors="coerce")
-    # Entries with a broken date sink to the bottom instead of crashing the page.
-    frame = frame.sort_values("_deadline", ascending=True, na_position="last")
-    return frame.drop(columns=["_deadline"]).to_dict(orient="records")
+    return sorted(bounties, key=sort_key)
 
 
 def parse_amount(value: object) -> float | None:
     """Dollar amount stored on a win. Blank and bad values become None."""
-    if value is None or value == "" or (isinstance(value, float) and pd.isna(value)):
+    if value is None or value == "" or _is_missing(value):
         return None
     try:
         return float(value)
