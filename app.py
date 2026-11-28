@@ -35,6 +35,7 @@ CONTENT_ICONS = {
 }
 PROGRESS_OPTIONS = ["In Progress", "Completed"]
 RESULT_OPTIONS = ["Won", "Lost"]
+SUBMISSION_OPTIONS = ["Not Submitted", "Submitted"]
 
 
 def load_bounties() -> list[dict]:
@@ -324,9 +325,32 @@ def add_bounty(
             "result": result,
             "won_amount": won_amount,
             "status": legacy_status(progress, result),
+            "submission_status": "Not Submitted",
+            "my_submission_link": "",
             "created_at": datetime.now().isoformat(timespec="seconds"),
         }
     )
+    save_bounties(bounties)
+
+
+def submission_of(bounty: dict) -> tuple[str, str]:
+    """Submission choice and the link you saved. Older records count as not submitted."""
+    status = display_text(bounty.get("submission_status"), "Not Submitted")
+    if status not in SUBMISSION_OPTIONS:
+        status = "Not Submitted"
+    link = str(bounty.get("my_submission_link") or "").strip()
+    if link.lower() == "nan":
+        link = ""
+    return status, link
+
+
+def update_bounty(bounty_id: str, **fields: object) -> None:
+    """Change saved fields on one bounty and write the file."""
+    bounties = load_bounties()
+    for item in bounties:
+        if str(item.get("id")) == bounty_id:
+            item.update(fields)
+            break
     save_bounties(bounties)
 
 
@@ -404,12 +428,15 @@ def submit_new_bounty() -> None:
     st.session_state.add_progress = "In Progress"
     st.session_state.add_result = "Won"
     st.session_state.add_won_amount = 0.0
+    st.session_state.page = "active"
+    st.session_state.just_added = project_name
 
 
 NAV_ITEMS = (
     ("overview", "Overview", ":material/space_dashboard:"),
     ("all", "All Campaigns", ":material/grid_view:"),
     ("active", "Active Campaigns", ":material/progress_activity:"),
+    ("submitted", "Submitted Campaigns", ":material/upload:"),
     ("upcoming", "Upcoming Deadlines", ":material/event:"),
     ("completed", "Completed Campaigns", ":material/verified:"),
     ("settings", "Settings", ":material/settings:"),
@@ -865,6 +892,9 @@ def _matches_page(bounty: dict, page: str, today: date) -> bool:
         return progress == "Completed"
     if page == "upcoming":
         return _is_upcoming(bounty, today)
+    if page == "submitted":
+        status, _link = submission_of(bounty)
+        return status == "Submitted"
     return True
 
 
@@ -905,7 +935,17 @@ def _filter_campaigns(bounties: list[dict], today: date, page: str) -> list[dict
     return chosen
 
 
-def render_campaign_card(bounty: dict, today: date) -> None:
+def _persist_submission(bounty_id: str) -> None:
+    """Save the card's Submitted choice and, when present, your submission link."""
+    status = st.session_state.get(f"sub_status_{bounty_id}", "Not Submitted")
+    if status not in SUBMISSION_OPTIONS:
+        status = "Not Submitted"
+    raw_link = str(st.session_state.get(f"sub_link_{bounty_id}") or "").strip()
+    link = http_url(raw_link) or raw_link
+    update_bounty(bounty_id, submission_status=status, my_submission_link=link)
+
+
+def render_campaign_card(bounty: dict, today: date, show_submission: bool = False) -> None:
     """Compact campaign card. Details stay one click away."""
     bounty_id = str(bounty.get("id") or uuid.uuid4())
     project_name = display_text(bounty.get("project_name"), "Untitled")
@@ -914,10 +954,33 @@ def render_campaign_card(bounty: dict, today: date) -> None:
     prizes = display_text(bounty.get("prizes"))
     valid, remaining, countdown, deadline_text, _emoji, _status = _campaign_timing(bounty, today)
     progress, result, won_amount = outcome_of(bounty)
+    submission_status, submission_link = submission_of(bounty)
     icon = CONTENT_ICONS.get(content_type, CONTENT_ICONS["Other"])
     reward = format_money(won_amount) if result == "Won" and won_amount is not None else prizes
     card_key = "campaign_" + "".join(character for character in bounty_id if character.isalnum())
+    status_key = f"sub_status_{bounty_id}"
+    link_key = f"sub_link_{bounty_id}"
+    if show_submission and status_key not in st.session_state:
+        st.session_state[status_key] = submission_status
     with st.container(border=True, key=card_key):
+        if show_submission:
+            st.selectbox(
+                "Submission",
+                SUBMISSION_OPTIONS,
+                key=status_key,
+                on_change=_persist_submission,
+                args=(bounty_id,),
+            )
+            if st.session_state.get(status_key) == "Submitted":
+                if link_key not in st.session_state:
+                    st.session_state[link_key] = submission_link
+                st.text_input(
+                    "My Submission Link",
+                    key=link_key,
+                    placeholder="https://your-content-link",
+                    on_change=_persist_submission,
+                    args=(bounty_id,),
+                )
         with st.container(horizontal=True, vertical_alignment="center"):
             st.markdown(f"**{project_name}**")
             _result_badge(progress, result)
@@ -926,6 +989,10 @@ def render_campaign_card(bounty: dict, today: date) -> None:
             st.markdown(f"{icon} {content_type}")
             _deadline_badge(valid, remaining, countdown, deadline_text)
         st.caption(f"Reward · {reward}")
+        if not show_submission and submission_status == "Submitted" and submission_link:
+            href = http_url(submission_link)
+            if href:
+                st.link_button("My Submission Link", href, width="stretch")
         st.button(
             "Manage",
             key=f"manage-{bounty_id}",
@@ -975,6 +1042,12 @@ def campaign_dialog(bounty_id: str) -> None:
         st.link_button("Entry Submission Link", entry_href, width="stretch")
     else:
         st.markdown("**Entry Submission Link:** —")
+    _submission_status, my_link = submission_of(bounty)
+    my_href = http_url(my_link)
+    if my_href:
+        st.link_button("My Submission Link", my_href, width="stretch")
+    elif my_link:
+        st.markdown(f"**My Submission Link:** {my_link}")
     st.markdown("**Notes / Keywords**")
     st.write(notes)
     if st.button("Delete", key=f"delete-{bounty_id}", type="secondary"):
@@ -1014,13 +1087,14 @@ def _render_campaigns(bounties: list[dict], today: date, page: str) -> None:
             else:
                 st.caption("Nothing in this view matches the current search or filters.")
         return
+    show_submission = page in ("active", "submitted")
     if st.session_state.get("campaign_view") == "List":
         for bounty in shown:
-            render_campaign_card(bounty, today)
+            render_campaign_card(bounty, today, show_submission)
         return
     with st.grid(3, gap="small"):
         for bounty in shown:
-            render_campaign_card(bounty, today)
+            render_campaign_card(bounty, today, show_submission)
 
 
 def _render_header() -> None:
@@ -1054,6 +1128,10 @@ def main() -> None:
     run_daily_reminder()
     _render_header()
 
+    if st.session_state.get("just_added"):
+        st.success(f"Added successfully. {st.session_state.just_added} is in Active Campaigns.")
+        st.session_state.just_added = ""
+
     today = date.today()
     bounties = sort_by_deadline(load_bounties())
     page = st.session_state.get("page", "overview")
@@ -1070,11 +1148,13 @@ def main() -> None:
         titles = {
             "all": "All campaigns",
             "active": "Active campaigns",
+            "submitted": "Submitted campaigns",
             "upcoming": "Upcoming deadlines",
             "completed": "Completed campaigns",
         }
         captions = {
-            "active": "Deadline is today or later, and progress is not Completed.",
+            "active": "Deadline is today or later, and progress is not Completed. Mark a card Submitted to save your link.",
+            "submitted": "Campaigns you marked as Submitted.",
             "upcoming": "Ending today, tomorrow, or the day after tomorrow.",
             "completed": "Progress status is Completed, including wins and losses.",
         }
