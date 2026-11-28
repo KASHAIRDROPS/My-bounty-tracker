@@ -441,6 +441,13 @@ def open_campaign(bounty_id: str) -> None:
     st.session_state.show_add = False
 
 
+def select_page(page_key: str) -> None:
+    """Show one section and leave the add panel closed."""
+    st.session_state.page = page_key
+    st.session_state.show_add = False
+    st.session_state.edit_id = None
+
+
 def render_sidebar() -> None:
     """Compact navigation. The form lives in a side panel, not in this column."""
     if "page" not in st.session_state:
@@ -464,7 +471,8 @@ def render_sidebar() -> None:
             key=f"nav_{key}",
             type="primary" if page == key else "secondary",
             width="stretch",
-            on_click=lambda page_key=key: st.session_state.update(page=page_key),
+            on_click=select_page,
+            args=(key,),
         )
 
 
@@ -505,7 +513,7 @@ def _render_add_fields() -> None:
     cancel_col.button("Cancel", width="stretch", key="add_cancel", on_click=close_add_panel)
 
 
-@st.dialog("Add bounty", width="large", position="right")
+@st.dialog("Add bounty", width="large", position="right", on_dismiss=close_add_panel)
 def add_bounty_dialog() -> None:
     """Slide-over form for a new campaign."""
     _ensure_add_form()
