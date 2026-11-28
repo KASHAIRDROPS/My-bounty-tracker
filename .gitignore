@@ -1,0 +1,7 @@
+config.json
+bounties.json
+__pycache__/
+venv/
+.venv/
+.env
+*.tmp
