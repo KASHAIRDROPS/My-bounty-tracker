@@ -238,6 +238,14 @@ def prize_total(text: str) -> float:
     return total
 
 
+def campaign_pool(bounty: dict) -> float:
+    """Prize pool for one campaign. Listed prize amounts are used when no pool was saved."""
+    pool = parse_amount(bounty.get("prize_pool"))
+    if pool:
+        return pool
+    return prize_total(display_text(bounty.get("prizes"), ""))
+
+
 def summarize_bounties(bounties: list[dict], today: date) -> dict:
     """Counts for the dashboard. Recomputed from the saved list on every run."""
     wins = 0
@@ -247,22 +255,24 @@ def summarize_bounties(bounties: list[dict], today: date) -> dict:
     completed = 0
     upcoming = 0
     potential = 0.0
+    earnings = 0.0
     by_type = {name: 0 for name in CONTENT_TYPES}
 
     for bounty in bounties:
-        progress, result, _amount = outcome_of(bounty)
+        progress, result, won_amount = outcome_of(bounty)
         if result == "Won":
             wins += 1
+            if won_amount:
+                earnings += won_amount
         elif result == "Lost":
             losses += 1
         if _is_active(bounty, today):
             active += 1
-        if progress == "Completed":
+        if result in RESULT_OPTIONS:
             completed += 1
         if progress == "Completed" and result not in RESULT_OPTIONS:
             pending += 1
-        if result != "Lost":
-            potential += prize_total(display_text(bounty.get("prizes"), ""))
+        potential += campaign_pool(bounty)
         if _is_upcoming(bounty, today):
             upcoming += 1
 
@@ -281,6 +291,7 @@ def summarize_bounties(bounties: list[dict], today: date) -> dict:
         "completed": completed,
         "upcoming": upcoming,
         "potential": potential,
+        "earnings": earnings,
         "by_type": by_type,
     }
 
@@ -298,6 +309,7 @@ def add_bounty(
     progress: str,
     result: str,
     won_amount: float | None,
+    prize_pool: float | None = None,
 ) -> None:
     """Append one bounty and persist the file."""
     if progress not in PROGRESS_OPTIONS:
@@ -317,6 +329,7 @@ def add_bounty(
             "deadline": deadline.isoformat(),
             "winner_count": int(winner_count),
             "prizes": prizes.strip(),
+            "prize_pool": prize_pool if prize_pool else None,
             "content_type": content_type,
             "contest_link": http_url(contest_link),
             "entry_link": http_url(entry_link),
@@ -368,6 +381,7 @@ def _ensure_add_form() -> None:
         "add_deadline": date.today(),
         "add_winners": 1,
         "add_prizes": "",
+        "add_prize_pool": 0.0,
         "add_content": CONTENT_TYPES[0],
         "add_contest": "",
         "add_entry": "",
@@ -390,14 +404,6 @@ def submit_new_bounty() -> None:
         return
 
     st.session_state.add_error = ""
-    progress = st.session_state.get("add_progress", "In Progress")
-    result = ""
-    won_amount = None
-    if progress == "Completed":
-        result = str(st.session_state.get("add_result") or "Won")
-        if result == "Won":
-            won_amount = float(st.session_state.get("add_won_amount") or 0)
-
     deadline = st.session_state.get("add_deadline") or date.today()
     if isinstance(deadline, datetime):
         deadline = deadline.date()
@@ -412,15 +418,17 @@ def submit_new_bounty() -> None:
         str(st.session_state.get("add_contest") or ""),
         str(st.session_state.get("add_entry") or ""),
         str(st.session_state.get("add_notes") or ""),
-        progress,
-        result,
-        won_amount,
+        "In Progress",
+        "",
+        None,
+        float(st.session_state.get("add_prize_pool") or 0),
     )
     st.session_state.add_project = ""
     st.session_state.add_handle = ""
     st.session_state.add_deadline = date.today()
     st.session_state.add_winners = 1
     st.session_state.add_prizes = ""
+    st.session_state.add_prize_pool = 0.0
     st.session_state.add_content = CONTENT_TYPES[0]
     st.session_state.add_contest = ""
     st.session_state.add_entry = ""
@@ -439,6 +447,7 @@ NAV_ITEMS = (
     ("submitted", "Submitted Campaigns", ":material/upload:"),
     ("upcoming", "Upcoming Deadlines", ":material/event:"),
     ("completed", "Completed Campaigns", ":material/verified:"),
+    ("earnings", "My Total Earning", ":material/account_balance_wallet:"),
     ("settings", "Settings", ":material/settings:"),
 )
 
@@ -504,24 +513,21 @@ def render_sidebar() -> None:
 
 
 def _render_add_fields() -> None:
-    """Every saved bounty field. Result and amount appear only when needed."""
+    """Every field collected when a bounty is added."""
     st.text_input("Project Name", key="add_project")
     st.text_input("Social Handle", placeholder="@username", key="add_handle")
     st.date_input("Deadline", key="add_deadline")
     st.number_input("Number of Winners", min_value=0, step=1, key="add_winners")
     st.text_area("Prizes", height=80, placeholder="1st: $500\n2nd: $200", key="add_prizes")
+    st.number_input(
+        "Prize Pool ($)",
+        min_value=0.0,
+        step=1.0,
+        format="%.2f",
+        key="add_prize_pool",
+        help="Total reward pool for this campaign. Leave 0 if you only list prizes above.",
+    )
     st.selectbox("Content Type", CONTENT_TYPES, key="add_content")
-    st.selectbox("Progress Status", PROGRESS_OPTIONS, key="add_progress")
-    if st.session_state.add_progress == "Completed":
-        st.selectbox("Result", RESULT_OPTIONS, key="add_result")
-        if st.session_state.add_result == "Won":
-            st.number_input(
-                "Won Amount ($)",
-                min_value=0.0,
-                step=1.0,
-                format="%.2f",
-                key="add_won_amount",
-            )
     st.text_input(
         "Contest / Bounty Link",
         placeholder="https://example.com/contest",
@@ -732,7 +738,7 @@ def _metric_card(key: str, icon: str, label: str, value, help_text: str | None =
 
 
 def render_dashboard(stats: dict) -> None:
-    """Six campaign figures, all counted from the saved list."""
+    """Campaign figures, all counted from the saved list."""
     with st.grid(3, gap="small"):
         _metric_card("stat_total", ":material/layers:", "Total Campaigns", stats["total"])
         _metric_card(
@@ -747,13 +753,20 @@ def render_dashboard(stats: dict) -> None:
             ":material/payments:",
             "Total Potential Rewards",
             format_money(stats["potential"]) if stats["potential"] else "$0",
-            "Sum of dollar amounts written in prizes. Campaigns marked lost are left out. Text prizes with no dollar amount add nothing.",
+            "Sum of the prize pool on every saved campaign. When no prize pool is saved, dollar amounts written in prizes are used.",
         )
         _metric_card(
             "stat_completed",
             ":material/verified:",
             "Completed Campaigns",
             stats["completed"],
+        )
+        _metric_card(
+            "stat_earnings",
+            ":material/account_balance_wallet:",
+            "My Total Earning",
+            format_money(stats["earnings"]) if stats["earnings"] else "$0",
+            "Sum of Won Amount on every campaign marked Won.",
         )
         _metric_card(
             "stat_rate",
@@ -767,7 +780,7 @@ def render_dashboard(stats: dict) -> None:
             ":material/event:",
             "Upcoming Deadlines",
             stats["upcoming"],
-            "Due today, tomorrow, or the day after tomorrow.",
+            "Active campaigns ending today or within the next 3 days.",
         )
 
 
@@ -878,9 +891,9 @@ def _is_active(bounty: dict, today: date) -> bool:
 
 
 def _is_upcoming(bounty: dict, today: date) -> bool:
-    """Deadline is today, tomorrow, or the day after tomorrow."""
+    """Active campaigns ending today, or in 1, 2, or 3 days."""
     remaining = _deadline_offset(bounty, today)
-    return remaining is not None and 0 <= remaining <= 2
+    return _is_active(bounty, today) and remaining is not None and 0 <= remaining <= 3
 
 
 def _matches_page(bounty: dict, page: str, today: date) -> bool:
@@ -888,13 +901,16 @@ def _matches_page(bounty: dict, page: str, today: date) -> bool:
     if page == "active":
         return _is_active(bounty, today)
     if page == "completed":
-        progress, _result, _amount = outcome_of(bounty)
-        return progress == "Completed"
+        _progress, result, _amount = outcome_of(bounty)
+        return result in RESULT_OPTIONS
     if page == "upcoming":
         return _is_upcoming(bounty, today)
     if page == "submitted":
         status, _link = submission_of(bounty)
         return status == "Submitted"
+    if page == "earnings":
+        _progress, result, _amount = outcome_of(bounty)
+        return result == "Won"
     return True
 
 
@@ -912,14 +928,15 @@ def _filter_campaigns(bounties: list[dict], today: date, page: str) -> list[dict
             continue
         progress, result, _amount = outcome_of(bounty)
         content_type = display_text(bounty.get("content_type"), "Other")
-        if status_filter == "In Progress" and progress != "In Progress":
-            continue
-        if status_filter == "Completed" and progress != "Completed":
-            continue
-        if status_filter == "Won" and result != "Won":
-            continue
-        if status_filter == "Lost" and result != "Lost":
-            continue
+        if page != "all":
+            if status_filter == "In Progress" and progress != "In Progress":
+                continue
+            if status_filter == "Completed" and progress != "Completed":
+                continue
+            if status_filter == "Won" and result != "Won":
+                continue
+            if status_filter == "Lost" and result != "Lost":
+                continue
         if type_filter != "All" and content_type != type_filter:
             continue
         if query:
@@ -935,6 +952,19 @@ def _filter_campaigns(bounties: list[dict], today: date, page: str) -> list[dict
     return chosen
 
 
+def _persist_dialog_submission(bounty_id: str) -> None:
+    """Save submission choices made from the campaign panel."""
+    status = st.session_state.get(f"dlg_sub_{bounty_id}", "Not Submitted")
+    if status not in SUBMISSION_OPTIONS:
+        status = "Not Submitted"
+    raw_link = str(st.session_state.get(f"dlg_link_{bounty_id}") or "").strip()
+    link = http_url(raw_link) or raw_link
+    update_bounty(bounty_id, submission_status=status, my_submission_link=link)
+    st.session_state[f"sub_status_{bounty_id}"] = status
+    if f"sub_link_{bounty_id}" in st.session_state or raw_link:
+        st.session_state[f"sub_link_{bounty_id}"] = link
+
+
 def _persist_submission(bounty_id: str) -> None:
     """Save the card's Submitted choice and, when present, your submission link."""
     status = st.session_state.get(f"sub_status_{bounty_id}", "Not Submitted")
@@ -945,7 +975,7 @@ def _persist_submission(bounty_id: str) -> None:
     update_bounty(bounty_id, submission_status=status, my_submission_link=link)
 
 
-def render_campaign_card(bounty: dict, today: date, show_submission: bool = False) -> None:
+def render_campaign_card(bounty: dict, today: date, show_submission: bool = False, show_status: bool = True) -> None:
     """Compact campaign card. Details stay one click away."""
     bounty_id = str(bounty.get("id") or uuid.uuid4())
     project_name = display_text(bounty.get("project_name"), "Untitled")
@@ -983,16 +1013,22 @@ def render_campaign_card(bounty: dict, today: date, show_submission: bool = Fals
                 )
         with st.container(horizontal=True, vertical_alignment="center"):
             st.markdown(f"**{project_name}**")
-            _result_badge(progress, result)
+            if show_status:
+                _result_badge(progress, result)
         st.caption(handle if handle != "—" else "No handle saved")
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
             st.markdown(f"{icon} {content_type}")
             _deadline_badge(valid, remaining, countdown, deadline_text)
         st.caption(f"Reward · {reward}")
-        if not show_submission and submission_status == "Submitted" and submission_link:
+        prize_pool = parse_amount(bounty.get("prize_pool"))
+        if prize_pool:
+            st.caption(f"Prize pool · {format_money(prize_pool)}")
+        if submission_status == "Submitted" and submission_link:
             href = http_url(submission_link)
             if href:
                 st.link_button("My Submission Link", href, width="stretch")
+            else:
+                st.markdown(f"**My Submission Link:** {submission_link}")
         st.button(
             "Manage",
             key=f"manage-{bounty_id}",
@@ -1027,13 +1063,39 @@ def campaign_dialog(bounty_id: str) -> None:
     phrase = status_phrase(progress, result, won_amount)
 
     st.markdown(f"### {project_name}")
-    _render_outcome_editor(bounty_id, progress, result, won_amount, phrase)
+    hide_progress = st.session_state.get("page") == "all"
+    if not hide_progress:
+        _render_outcome_editor(bounty_id, progress, result, won_amount, phrase)
+        sub_status, sub_link = submission_of(bounty)
+        dlg_status = f"dlg_sub_{bounty_id}"
+        dlg_link = f"dlg_link_{bounty_id}"
+        if dlg_status not in st.session_state:
+            st.session_state[dlg_status] = sub_status
+        st.selectbox(
+            "Submission",
+            SUBMISSION_OPTIONS,
+            key=dlg_status,
+            on_change=_persist_dialog_submission,
+            args=(bounty_id,),
+        )
+        if st.session_state.get(dlg_status) == "Submitted" and st.session_state.get("page") != "submitted":
+            if dlg_link not in st.session_state:
+                st.session_state[dlg_link] = sub_link
+            st.text_input(
+                "My Submission Link",
+                key=dlg_link,
+                placeholder="https://your-content-link",
+                on_change=_persist_dialog_submission,
+                args=(bounty_id,),
+            )
     st.markdown(f"**Deadline:** {emoji} {deadline_text} · {countdown if valid else deadline_status}")
     st.markdown(f"**Handle:** {handle}")
     st.markdown(f"**Content type:** {content_type}")
     st.markdown(f"**Number of winners:** {winners}")
     st.markdown("**Prizes**")
     st.write(prizes)
+    prize_pool = parse_amount(bounty.get("prize_pool"))
+    st.markdown(f"**Prize Pool:** {format_money(prize_pool) if prize_pool else '—'}")
     if contest_href:
         st.link_button("Contest / Bounty Link", contest_href, width="stretch")
     else:
@@ -1044,9 +1106,9 @@ def campaign_dialog(bounty_id: str) -> None:
         st.markdown("**Entry Submission Link:** —")
     _submission_status, my_link = submission_of(bounty)
     my_href = http_url(my_link)
-    if my_href:
+    if not hide_progress and my_href:
         st.link_button("My Submission Link", my_href, width="stretch")
-    elif my_link:
+    elif not hide_progress and my_link:
         st.markdown(f"**My Submission Link:** {my_link}")
     st.markdown("**Notes / Keywords**")
     st.write(notes)
@@ -1056,7 +1118,7 @@ def campaign_dialog(bounty_id: str) -> None:
         st.rerun()
 
 
-def _render_toolbar() -> None:
+def _render_toolbar(show_status: bool = True) -> None:
     """Search, filters, sort, and the grid or list switch."""
     if "campaign_search" not in st.session_state:
         st.session_state.campaign_search = ""
@@ -1068,9 +1130,12 @@ def _render_toolbar() -> None:
         st.session_state.campaign_sort = "Nearest deadline"
     if "campaign_view" not in st.session_state:
         st.session_state.campaign_view = "Grid"
-    search_col, status_col, type_col, sort_col, view_col = st.columns([2, 1, 1, 1, 1])
+    if show_status:
+        search_col, status_col, type_col, sort_col, view_col = st.columns([2, 1, 1, 1, 1])
+        status_col.selectbox("Status", ["All", "In Progress", "Completed", "Won", "Lost"], key="campaign_status")
+    else:
+        search_col, type_col, sort_col, view_col = st.columns([2, 1, 1, 1])
     search_col.text_input("Search campaigns", key="campaign_search", placeholder="Name, handle, notes")
-    status_col.selectbox("Status", ["All", "In Progress", "Completed", "Won", "Lost"], key="campaign_status")
     type_col.selectbox("Content type", ["All", *CONTENT_TYPES], key="campaign_type")
     sort_col.selectbox("Sort", ["Nearest deadline", "Farthest deadline"], key="campaign_sort")
     view_col.selectbox("View", ["Grid", "List"], key="campaign_view")
@@ -1087,14 +1152,15 @@ def _render_campaigns(bounties: list[dict], today: date, page: str) -> None:
             else:
                 st.caption("Nothing in this view matches the current search or filters.")
         return
-    show_submission = page in ("active", "submitted")
+    show_submission = False
+    show_status = page not in ("active", "all")
     if st.session_state.get("campaign_view") == "List":
         for bounty in shown:
-            render_campaign_card(bounty, today, show_submission)
+            render_campaign_card(bounty, today, show_submission, show_status)
         return
     with st.grid(3, gap="small"):
         for bounty in shown:
-            render_campaign_card(bounty, today, show_submission)
+            render_campaign_card(bounty, today, show_submission, show_status)
 
 
 def _render_header() -> None:
@@ -1129,7 +1195,7 @@ def main() -> None:
     _render_header()
 
     if st.session_state.get("just_added"):
-        st.success(f"Added successfully. {st.session_state.just_added} is in Active Campaigns.")
+        st.success("Saved successfully.")
         st.session_state.just_added = ""
 
     today = date.today()
@@ -1139,7 +1205,7 @@ def main() -> None:
     if page == "overview":
         render_dashboard(summarize_bounties(bounties, today))
         st.markdown("#### Upcoming deadlines")
-        st.caption("Due today, tomorrow, or the day after tomorrow. Nearest date first.")
+        st.caption("Active campaigns ending today or within the next 3 days.")
         _render_campaigns(bounties, today, "overview")
     elif page == "settings":
         st.markdown("#### Settings")
@@ -1151,17 +1217,27 @@ def main() -> None:
             "submitted": "Submitted campaigns",
             "upcoming": "Upcoming deadlines",
             "completed": "Completed campaigns",
+            "earnings": "My Total Earning",
         }
         captions = {
-            "active": "Deadline is today or later, and progress is not Completed. Mark a card Submitted to save your link.",
-            "submitted": "Campaigns you marked as Submitted.",
-            "upcoming": "Ending today, tomorrow, or the day after tomorrow.",
-            "completed": "Progress status is Completed, including wins and losses.",
+            "active": "Deadline is today or later, and progress is not Completed.",
+            "submitted": "Marked Submitted. The deadline does not have to have passed.",
+            "upcoming": "Active campaigns ending today or within the next 3 days.",
+            "completed": "Shown after you declare Won or Lost.",
+            "earnings": "Sum of Won Amount on every campaign marked Won.",
         }
         st.markdown(f"#### {titles.get(page, 'Campaigns')}")
         if page in captions:
             st.caption(captions[page])
-        _render_toolbar()
+        if page == "earnings":
+            earned = summarize_bounties(bounties, today)["earnings"]
+            _metric_card(
+                "stat_earnings_page",
+                ":material/account_balance_wallet:",
+                "My Total Earning",
+                format_money(earned) if earned else "$0",
+            )
+        _render_toolbar(page != "all")
         _render_campaigns(bounties, today, page)
 
     if st.session_state.get("show_add"):
