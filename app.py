@@ -446,7 +446,7 @@ def submit_new_bounty() -> None:
 
 
 NAV_ITEMS = (
-    ("overview", "Overview", ":material/space_dashboard:"),
+    ("overview", "Home", ":material/home:"),
     ("all", "All Campaigns", ":material/grid_view:"),
     ("active", "Active Campaigns", ":material/progress_activity:"),
     ("submitted", "Submitted Campaigns", ":material/upload:"),
@@ -496,21 +496,14 @@ def render_sidebar() -> None:
     with st.sidebar.container(key="brand_block", gap="small"):
         st.markdown(":material/token: **Bounty Tracker**")
         st.caption("Campaign workspace")
-    st.sidebar.button(
-        "Add Bounty",
-        type="primary",
-        width="stretch",
-        icon=":material/add:",
-        key="nav_add",
-        on_click=open_add_panel,
-    )
     page = st.session_state.page
     for key, label, icon in NAV_ITEMS:
-        st.sidebar.button(
+        slot = st.sidebar.container(key="nav_current") if page == key else st.sidebar
+        slot.button(
             label,
             icon=icon,
             key=f"nav_{key}",
-            type="primary" if page == key else "secondary",
+            type="tertiary",
             width="stretch",
             on_click=select_page,
             args=(key,),
@@ -708,25 +701,65 @@ def inject_styles() -> None:
         """
         <style>
         .st-key-app_header h2 {
-            letter-spacing: -0.03em;
-            margin-bottom: 0;
+            letter-spacing: -0.035em;
+            margin-bottom: 0.1rem;
+        }
+        .st-key-brand_block {
+            padding-bottom: 0.35rem;
+            margin-bottom: 0.2rem;
+        }
+        .st-key-brand_block p {
+            letter-spacing: -0.02em;
+            text-align: left;
+        }
+        [class*="st-key-nav_"] {
+            margin-top: 0.05rem;
+        }
+        [class*="st-key-nav_"] button {
+            width: 100% !important;
+            display: flex !important;
+            justify-content: flex-start !important;
+            text-align: left !important;
+            background: transparent !important;
+            border: 1px solid transparent !important;
+            box-shadow: none !important;
+            color: #94A3B8 !important;
+            padding-left: 0.55rem !important;
+            border-radius: 10px !important;
+            transition: color 180ms ease, background-color 180ms ease, border-color 180ms ease;
+        }
+        [class*="st-key-nav_"] button > div {
+            justify-content: flex-start !important;
+            width: 100%;
+        }
+        [class*="st-key-nav_"] button:hover {
+            color: #F1F5F9 !important;
+            background: #151E27 !important;
+            border-color: #25313A !important;
+        }
+        .st-key-nav_current button,
+        .st-key-nav_current button:hover {
+            color: #10B981 !important;
+            font-weight: 600;
+            background: rgba(16, 185, 129, 0.12) !important;
+            border-color: rgba(16, 185, 129, 0.45) !important;
         }
         [class*="st-key-stat_"] {
-            background: #111827;
-            border: 1px solid #232C3D !important;
+            background: #111820;
+            border: 1px solid #25313A !important;
             border-radius: 16px !important;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03), 0 12px 28px rgba(0, 0, 0, 0.28);
         }
         [class*="st-key-campaign_"] {
-            background: #111827;
-            border: 1px solid #232C3D !important;
+            background: #111820;
+            border: 1px solid #25313A !important;
             border-radius: 16px !important;
-            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
             transition: border-color 180ms ease, box-shadow 180ms ease;
         }
         [class*="st-key-campaign_"]:hover {
-            border-color: #8B5CF6 !important;
-            box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.35), 0 12px 32px rgba(0, 0, 0, 0.32);
+            border-color: #10B981 !important;
+            box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.28), 0 14px 32px rgba(0, 0, 0, 0.32);
         }
         [class*="st-key-wonamt_"] p {
             margin: 0.15rem 0 0;
@@ -734,17 +767,20 @@ def inject_styles() -> None:
             font-weight: 700;
             line-height: 1.1;
             letter-spacing: -0.03em;
-            color: #34D399;
-        }
-        .st-key-empty_state,
-        .st-key-brand_block {
-            padding-bottom: 0.25rem;
+            color: #10B981;
         }
         .st-key-empty_state {
-            background: #111827;
-            border: 1px dashed #232C3D;
+            background: #111820;
+            border: 1px dashed #25313A;
             border-radius: 16px;
-            padding: 1.5rem 1rem;
+            padding: 1.75rem 1.15rem;
+        }
+        .st-key-telegram_panel {
+            background: #111820;
+            border: 1px solid #25313A;
+            border-radius: 16px;
+            padding: 1.15rem 1.2rem 0.35rem;
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
         }
         </style>
         """
